@@ -9,6 +9,52 @@ __all__ = ["Sphere", "SphereExact"]
 
 EPS = {torch.float32: 1e-4, torch.float64: 1e-7}
 
+# Threshold on the squared norm ``s = ||u|| ** 2`` of the tangent vector below
+# which the geodesic coefficients are evaluated through their Taylor expansions
+# in ``s``. The expansions are polynomials in ``s``, hence smooth in ``u``
+# (in particular at ``u = 0``), while the exact formulas involve ``||u||``
+# which is not differentiable at the origin. At the threshold ``t = 0.1`` the
+# truncated series are accurate to ~1e-17, i.e. to double precision.
+_TAYLOR_THRESHOLD = 1e-2
+
+
+def _geodesic_coefficients(u: torch.Tensor) -> Tuple[torch.Tensor, torch.Tensor]:
+    r"""
+    Compute ``cos(||u||)`` and ``sinc(||u||) = sin(||u||) / ||u||``.
+
+    Both coefficients are smooth functions of the tangent vector ``u``,
+    including first and second order derivatives at ``u = 0``. This makes the
+    spherical exponential map safe to differentiate (also twice) for
+    stationary trajectories in a batch.
+
+    Parameters
+    ----------
+    u : torch.Tensor
+        tangent vector, shape ``(..., dim)``
+
+    Returns
+    -------
+    Tuple[torch.Tensor, torch.Tensor]
+        ``cos(||u||)`` and ``sinc(||u||)``, shape ``(..., 1)``
+    """
+    s = (u * u).sum(dim=-1, keepdim=True)
+    # the exact branch is evaluated on the clamped squared norm so that none
+    # of the branches produce non-finite values or derivatives anywhere;
+    # torch.where then selects the appropriate branch elementwise
+    s_safe = s.clamp_min(_TAYLOR_THRESHOLD)
+    t_safe = s_safe.sqrt()
+    cos_exact = torch.cos(t_safe)
+    sinc_exact = torch.sin(t_safe) / t_safe
+    s2 = s * s
+    s3 = s2 * s
+    s4 = s2 * s2
+    cos_taylor = 1.0 - s / 2.0 + s2 / 24.0 - s3 / 720.0 + s4 / 40320.0
+    sinc_taylor = 1.0 - s / 6.0 + s2 / 120.0 - s3 / 5040.0 + s4 / 362880.0
+    small = s < _TAYLOR_THRESHOLD
+    cos = torch.where(small, cos_taylor, cos_exact)
+    sinc = torch.where(small, sinc_taylor, sinc_exact)
+    return cos, sinc
+
 _sphere_doc = r"""
     Sphere manifold induced by the following constraint
 
@@ -135,11 +181,8 @@ class Sphere(Manifold):
         return self._project_on_subspace(u)
 
     def expmap(self, x: torch.Tensor, u: torch.Tensor) -> torch.Tensor:
-        norm_u = u.norm(dim=-1, keepdim=True)
-        exp = x * torch.cos(norm_u) + u * torch.sin(norm_u) / norm_u
-        retr = self.projx(x + u)
-        cond = norm_u > EPS[norm_u.dtype]
-        return torch.where(cond, exp, retr)
+        cos, sinc = _geodesic_coefficients(u)
+        return x * cos + u * sinc
 
     def retr(self, x: torch.Tensor, u: torch.Tensor) -> torch.Tensor:
         return self.projx(x + u)
