@@ -124,12 +124,17 @@ def broadcast_shapes(*shapes: Tuple[int]) -> Tuple[int]:
     """Apply numpy broadcasting rules to shapes."""
     result = []
     for dims in itertools.zip_longest(*map(reversed, shapes), fillvalue=1):
+        # A zero-length dimension is a valid broadcast target and must win over
+        # size-1 dimensions. Folding it into the size-1 case (`d > dim`) would
+        # silently turn an empty shard into a single element, making it
+        # contribute spurious values to reductions.
         dim: int = 1
         for d in dims:
-            if dim != 1 and d != 1 and d != dim:
+            if d == 1:
+                continue
+            if dim != 1 and d != dim:
                 raise ValueError("Shapes can't be broadcasted")
-            elif d > dim:
-                dim = d
+            dim = d
         result.append(dim)
     return tuple(reversed(result))
 

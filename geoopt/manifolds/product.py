@@ -163,7 +163,10 @@ class ProductManifold(Manifold):
             else:
                 v_vec = None
             inner = manifold.inner(point, u_vec, v_vec, keepdim=True)
-            inner = inner.view(*inner.shape[:target_batch_dim], -1).sum(-1)
+            # Use an explicit flattened size instead of -1 so that empty shards
+            # (zero batch elements) reshape and reduce cleanly.
+            flat_size = _shape2size(inner.shape[target_batch_dim:])
+            inner = inner.view(*inner.shape[:target_batch_dim], flat_size).sum(-1)
             products.append(inner)
         result = sum(products)
         if keepdim:
@@ -374,9 +377,9 @@ class ProductManifold(Manifold):
                             part.shape[-len(shape) :], shape
                         )
                     )
-                new_shape = (*part.shape[: -len(shape)], -1)
+                new_shape = (*part.shape[: -len(shape)], _shape2size(shape))
             else:
-                new_shape = (*part.shape, -1)
+                new_shape = (*part.shape, _shape2size(shape))
             flattened.append(part.reshape(new_shape))
         return torch.cat(flattened, -1)
 
