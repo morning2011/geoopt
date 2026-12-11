@@ -395,6 +395,7 @@ class Manifold(torch.nn.Module, metaclass=abc.ABCMeta):
         """
         raise NotImplementedError
 
+    @__scaling__(ScalingInfo(1))
     def cdist(self, x: torch.Tensor, y: torch.Tensor, **kwargs) -> torch.Tensor:
         """
         Compute pairwise distances between two batches of points.
@@ -412,6 +413,11 @@ class Manifold(torch.nn.Module, metaclass=abc.ABCMeta):
         -------
         torch.Tensor
             Pairwise distance matrix, shape (..., B1, B2)
+
+        Notes
+        -----
+        Like :meth:`dist`, the result scales linearly with the manifold scale, so
+        :class:`Scaled` manifolds rescale the output by the scale factor.
         """
         raise NotImplementedError(
             f"{self.__class__.__name__} does not implement pairwise distance computation. "
